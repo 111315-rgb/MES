@@ -73,6 +73,8 @@ footer{background:var(--navy);color:#fff;text-align:center;padding:32px 20px}
 .flabel{font-weight:800;color:var(--navy);font-size:.9rem;margin-top:8px}
 .anl{font-size:.85rem;line-height:1.45;min-width:260px;text-align:left}
 .anl b{color:var(--navy)}
+[hidden]{display:none!important}
+#repbox .flabel{color:#fff}#repbox .empty{color:#e3e7fb}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -180,6 +182,7 @@ footer{background:var(--navy);color:#fff;text-align:center;padding:32px 20px}
       </label>
       <label>School year <select id="usy" required></select></label>
       <label>Grading period <select id="uq" required><option>Term 1</option><option>Term 2</option><option>Term 3</option><option>Whole year</option></select></label>
+      <label id="wkwrap" hidden>Week no. (Lesson Plan) <select id="uw"></select></label>
       <label>File (PDF, Word, Excel, or PowerPoint, up to 15 MB)
         <input id="file" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" required>
       </label>
@@ -187,8 +190,8 @@ footer{background:var(--navy);color:#fff;text-align:center;padding:32px 20px}
       <div id="msg" role="status"></div>
     </form>
 
-    <h3 style="margin:40px 0 12px">Recent submissions</h3>
-    <div class="scroll"><table><thead><tr><th>Date</th><th>Teacher</th><th>Type</th><th>File</th></tr></thead><tbody id="subs"><tr><td colspan="4" class="empty">No submissions yet.</td></tr></tbody></table></div>
+    <h3 style="margin:40px 0 12px">Submitted reports</h3>
+    <div id="repbox"></div>
   </div>
 </section>
 
@@ -246,6 +249,7 @@ footer{background:var(--navy);color:#fff;text-align:center;padding:32px 20px}
 /* ====== STEP 1: paste your Google Apps Script Web App URL here ====== */
 const API = "https://script.google.com/macros/s/AKfycbyCZBOBOYJBh0XInAISrbQWan1bV5SMgdjf7HC5UECCNe3VXVYc1klYe1VCMx4zZ3Zv/exec";
 
+let TN=[],REPS=[];
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -285,34 +289,45 @@ async function load(sheet){
   const docs = await load("Documents");
   $("#docList").innerHTML = docs.map(d=>`<a href="${esc(d.URL)}" target="_blank" rel="noopener">${esc(d.Title)}</a>`).join("");
 
-  const subs = (await load("Reports")).reverse().slice(0,15);
-  if(subs.length) $("#subs").innerHTML = subs.map(s=>`<tr><td>${esc(String(s.Date).slice(0,10))}</td><td>${esc(s.Teacher)}</td><td>${esc(s.Type)}</td><td>${esc(s.FileName)}</td></tr>`).join("");
+  REPS = (await load("Reports")).reverse(); renderReps();
 
   const names = API ? await load("Teachers") : [{Name:"Elgin F. Fruelda"},{Name:"Mary Ann M. Fabella"},{Name:"Lucky Joy M. Morada"},{Name:"Jocelyn F. Fronda"},{Name:"Romasita F. Falejo"},{Name:"Roger M. Falqueza"}];
+  TN = names.map(t=>t.Name);
   $("#teacher").innerHTML = '<option value="">Select your name</option>' + names.map(t=>`<option>${esc(t.Name)}</option>`).join("");
   $("#mt").innerHTML=$("#teacher").innerHTML; drawMPS();
 })();
 
 $("#up").addEventListener("submit", async e=>{
   e.preventDefault();
-  const msg = $("#msg"), f = $("#file").files[0];
+  const msg = $("#msg"), f = $("#file").files[0], lp = /lesson plan/i.test($("#type").value);
+  if(lp && !$("#uw").value){ msg.textContent = "Piliin ang Week no. ng Lesson Plan."; return; }
   if(!API){ msg.textContent = "Connect the Google Apps Script URL first (see README)."; return; }
   if(f.size > 15*1024*1024){ msg.textContent = "File is larger than 15 MB. Compress it and try again."; return; }
   $("#send").disabled = true; msg.textContent = "Uploading…";
   try{
     const data = await new Promise((ok,no)=>{ const r=new FileReader(); r.onload=()=>ok(r.result.split(",")[1]); r.onerror=no; r.readAsDataURL(f); });
-    const res = await fetch(API,{method:"POST",body:JSON.stringify({teacher:$("#teacher").value,pin:$("#pin").value,type:$("#type").value,schoolYear:$("#usy").value,period:$("#uq").value,fileName:f.name,mime:f.type||"application/octet-stream",data})});
+    const res = await fetch(API,{method:"POST",body:JSON.stringify({teacher:$("#teacher").value,pin:$("#pin").value,type:$("#type").value,schoolYear:$("#usy").value,period:$("#uq").value,week:lp?$("#uw").value:"",fileName:lp?`${$("#uq").value} - ${$("#uw").value} - ${f.name}`:f.name,mime:f.type||"application/octet-stream",data})});
     const j = await res.json();
     msg.textContent = j.ok ? "Report uploaded. Salamat po!" : (j.error || "Upload failed.");
-    if(j.ok) e.target.reset();
+    if(j.ok){ e.target.reset(); syncLP(); REPS=(await load("Reports")).reverse(); renderReps(); }
   }catch(err){ msg.textContent = "Upload failed. Check your internet and try again."; }
   $("#send").disabled = false;
 });
 
+/* ====== Lesson Plan: Week no. and Term ====== */
+$("#uw").innerHTML='<option value="">Select week</option>'+Array.from({length:12},(_,i)=>`<option>Week ${i+1}</option>`).join("");
+function syncLP(){
+  const lp=/lesson plan/i.test($("#type").value);
+  $("#wkwrap").hidden=!lp; $("#uw").required=lp;
+  const wy=[...$("#uq").options].find(o=>o.text==="Whole year");
+  if(wy){wy.hidden=lp;wy.disabled=lp;if(lp&&$("#uq").value==="Whole year")$("#uq").value="Term 1";}
+}
+$("#type").addEventListener("change",syncLP); syncLP();
+
 /* ====== MPS module ====== */
-const SYS=["2024-2025","2025-2026","2026-2027"],GR=["Kinder","Grade 1","Grade 2","Grade 3","Grade 4","Grade 5","Grade 6"],
+const SYS=["2026-2027","2027-2028","2028-2029","2029-2030","2030-2031"],GR=["Kinder","Grade 1","Grade 2","Grade 3","Grade 4","Grade 5","Grade 6"],
 SUB=["Reading and Literacy","Language","Mother Tongue","Filipino","English","Mathematics","Science","Araling Panlipunan","EsP","MAPEH","EPP/TLE"],
-COL=["#1a2fd1","#2f9e3f","#e0a800"],TARGET=75;
+COL=["#1a2fd1","#2f9e3f","#e0a800","#d1392b","#7b3fb5"],TARGET=75;
 const opts=a=>a.map(x=>`<option>${esc(x)}</option>`).join("");
 $("#usy").innerHTML=$("#msy").innerHTML=opts(SYS);
 $("#mg").innerHTML=opts(GR.slice(1)); $("#ms").innerHTML=opts(SUB);
@@ -520,6 +535,57 @@ $("#mxbox").addEventListener("click",e=>{
     a.download="MES-MPS-subject-by-grade.csv"; a.click(); return;
   }
   if(b.dataset.mk){M[b.dataset.mk]=b.dataset.v;renderMx();}
+});
+
+/* ====== Report submissions: buttons per type, LP per teacher ====== */
+const REP=[["CRLA","Comprehensive Rapid Literacy Assessment"],["RMA","Rapid Mathematics Assessment"],["Phil-IRI","Philippine Informal Reading Inventory"],["MFAT","Multi-Factored Assessment Tool"],["ECDC","Early Childhood Development Checklist"],["LP","Lesson Plan (ILAW Format)"]];
+const RF={type:"All",sy:"All",tm:"All",tc:"All",wk:"All"};
+const gv=(s,...k)=>{for(const x of k) if(s[x]!=null&&s[x]!=="") return s[x]; return ""};
+const repKey=t=>{t=String(t||"");const f=REP.find(r=>r[0]!=="LP"&&t.includes("("+r[0]+")"));return f?f[0]:/lesson plan/i.test(t)?"LP":"Other"};
+const termOf=s=>{let t=String(gv(s,"Period","period","Quarter","GradingPeriod","Grading Period"));if(!t){const m=String(gv(s,"FileName","fileName","File Name")).match(/term\s*(\d)/i);if(m)t="Term "+m[1]}return /whole/i.test(t)?"Whole year":/\d/.test(t)?"Term "+t.match(/\d/)[0]:t};
+const weekOf=s=>{let m=String(gv(s,"Week","week","WeekNo","Week No","WeekNumber")).match(/\d+/);if(m)return +m[0];m=String(gv(s,"FileName","fileName","File Name")).match(/week\s*(\d+)/i);return m?+m[1]:null};
+
+function repTable(rs,showT,showType,showW){
+  const th=`<th>Date</th>${showT?"<th>Teacher</th>":""}${showType?"<th>Type</th>":""}<th>School year</th><th>Term</th>${showW?"<th>Week</th>":""}<th>File</th>`;
+  const row=s=>{
+    const file=/^https?:/i.test(String(s._u))?`<a href="${esc(s._u)}" target="_blank" rel="noopener">${esc(s._f||"Open file")}</a>`:esc(s._f);
+    return `<tr><td>${esc(String(s.Date||"").slice(0,10))}</td>${showT?`<td>${esc(s._t)}</td>`:""}${showType?`<td>${esc(s._k)}</td>`:""}<td>${esc(s._sy||"–")}</td><td>${esc(s._tm||"–")}</td>${showW?`<td>${s._w!=null?"Week "+s._w:"–"}</td>`:""}<td>${file||"–"}</td></tr>`;
+  };
+  return `<div class="scroll"><table><thead><tr>${th}</tr></thead><tbody>${rs.map(row).join("")}</tbody></table></div>`;
+}
+
+function renderReps(){
+  const box=$("#repbox"); if(!box) return;
+  const all=REPS.map(s=>({...s,_k:repKey(s.Type),_sy:String(gv(s,"SchoolYear","schoolYear","School Year")),_tm:termOf(s),_w:weekOf(s),_t:String(gv(s,"Teacher","teacher")),_u:gv(s,"URL","Url","FileURL","FileUrl","Link"),_f:String(gv(s,"FileName","fileName","File Name"))}));
+  const base=all.filter(s=>(RF.sy==="All"||s._sy===RF.sy)&&(RF.tm==="All"||s._tm===RF.tm));
+  const chip=(k,v,l,n)=>`<button type="button" class="chip${RF[k]===v?" on":""}" data-rk="${k}" data-v="${esc(v)}">${esc(l??v)}${n!=null?` (${n})`:""}</button>`;
+  let h=`<div class="flabel">Uri ng report</div><div class="chips">${chip("type","All","All",base.length)}${REP.map(r=>chip("type",r[0],r[0],base.filter(s=>s._k===r[0]).length)).join("")}</div>`+
+    `<div class="flabel">School year</div><div class="chips">${chip("sy","All","All")}${SYS.map(y=>chip("sy",y)).join("")}</div>`+
+    `<div class="flabel">Term</div><div class="chips">${chip("tm","All","All")}${["Term 1","Term 2","Term 3","Whole year"].map(t=>chip("tm",t)).join("")}</div>`;
+  let list=RF.type==="All"?base:base.filter(s=>s._k===RF.type);
+  if(RF.type!=="All"){const f=REP.find(r=>r[0]===RF.type);h+=`<p style="margin:6px 0"><b>${esc(RF.type)}</b> · ${esc(f[1])}</p>`;}
+  if(RF.type==="LP"){
+    if(RF.wk!=="All") list=list.filter(s=>String(s._w)===RF.wk);
+    const names=[...new Set([...TN,...list.map(s=>s._t)].filter(Boolean))];
+    h+=`<div class="flabel">Week no.</div><div class="chips">${chip("wk","All","All")}${Array.from({length:12},(_,i)=>chip("wk",String(i+1),"Week "+(i+1))).join("")}</div>`+
+       `<div class="flabel">Teacher (Lesson Plan)</div><div class="chips">${chip("tc","All","All teachers",list.length)}${names.map(n=>chip("tc",n,n,list.filter(s=>s._t===n).length)).join("")}</div>`;
+    const tn=s=>{const m=String(s._tm).match(/\d/);return m?+m[0]:9};
+    const sel=RF.tc==="All"?names:[RF.tc];
+    h+=sel.map(n=>{
+      const rs=list.filter(s=>s._t===n).sort((a,b)=>tn(a)-tn(b)||(a._w??99)-(b._w??99));
+      const wks=[...new Set(rs.map(s=>s._w).filter(w=>w!=null))].sort((a,b)=>a-b);
+      return `<h3 style="font-size:1.15rem;margin:18px 0 6px">${esc(n)} <small style="font-weight:600">· ${rs.length} Lesson Plan${rs.length===1?"":"s"}</small></h3>`+
+        (rs.length?(wks.length?`<p style="margin-bottom:6px;font-size:.9rem">Week na naisumite: ${wks.join(", ")}</p>`:"")+repTable(rs,false,false,true):'<p class="empty">Wala pang naisumite.</p>');
+    }).join("")||'<p class="empty">Wala pang teacher na nakalista.</p>';
+  } else {
+    h+=list.length?`<div style="margin-top:10px">${repTable(list,true,RF.type==="All",false)}</div>`:'<p class="empty">Wala pang naisumitang report para sa napiling filters.</p>';
+  }
+  box.innerHTML=h;
+}
+$("#repbox").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b||!b.dataset.rk) return;
+  RF[b.dataset.rk]=b.dataset.v; if(b.dataset.rk==="type"){RF.tc="All";RF.wk="All";}
+  renderReps();
 });
 </script>
 </body>
