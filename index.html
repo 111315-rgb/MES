@@ -62,6 +62,17 @@ th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #e3e7fb}th{backg
 .docs a:hover{background:var(--sun)}
 footer{background:var(--navy);color:#fff;text-align:center;padding:32px 20px}
 .empty{color:#55608a;font-style:italic}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}
+.chip{font:700 .9rem 'Nunito Sans',sans-serif;background:#fff;color:var(--navy);border:2px solid #cfd6f5;border-radius:99px;padding:7px 14px;cursor:pointer}
+.chip:hover{border-color:var(--green)}
+.chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.chip.by.on{background:var(--green);border-color:var(--green)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}
+.kpis div{background:#fff;border-radius:14px;padding:12px 16px;border-left:6px solid var(--blue)}
+.kpis small{display:block;color:#55608a;font-weight:700}.kpis b{font-size:1.25rem;color:var(--navy)}
+.flabel{font-weight:800;color:var(--navy);font-size:.9rem;margin-top:8px}
+.anl{font-size:.85rem;line-height:1.45;min-width:260px;text-align:left}
+.anl b{color:var(--navy)}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -185,6 +196,17 @@ footer{background:var(--navy);color:#fff;text-align:center;padding:32px 20px}
   <div class="wrap">
     <h2>Mean Percentage Score (MPS)</h2>
     <p class="sub">Teachers encode MPS per grading period. The graph compares every term across school years, with an automatic analysis and interpretation.</p>
+
+    <div class="card" style="border-color:var(--green);margin-bottom:28px">
+      <h3>MPS Summary</h3>
+      <div id="sumbox"></div>
+    </div>
+
+    <div class="card" style="border-color:var(--sun);margin-bottom:28px">
+      <h3>MPS per Subject per Grade Level</h3>
+      <div id="mxbox"></div>
+    </div>
+
     <div class="two">
       <div>
         <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
@@ -301,7 +323,7 @@ const dsc=v=>v>=96?"Mastered":v>=86?"Closely Approximating Mastery":v>=66?"Movin
 const avg=a=>a.reduce((x,y)=>x+y,0)/a.length, f1=v=>v.toFixed(2);
 
 async function drawMPS(reload=true){
-  if(reload) MP=await load("MPS");
+  if(reload) MP=await load("MPS"); renderSum(); renderMx();
   const g=$("#fg").value,s=$("#fs").value,map={};
   MP.filter(r=>(g.startsWith("All")||r.Grade===g)&&(s.startsWith("All")||r.Subject===s)).forEach(r=>{((map[r.SchoolYear]??={})[r.Quarter]??=[]).push(Number(r.MPS))});
   const sys=SYS.filter(y=>map[y]); sys.forEach(y=>{for(const q in map[y]) map[y][q]=avg(map[y][q])});
@@ -342,6 +364,162 @@ $("#mf").addEventListener("submit",async e=>{
     const j=await res.json();m.textContent=j.ok?"MPS saved. Salamat po!":(j.error||"Save failed.");if(j.ok){$("#mv").value="";$("#mpin").value="";drawMPS()}}
   catch(err){m.textContent="Save failed. Check your internet and try again."}
   $("#msend").disabled=false;
+});
+
+/* ====== MPS Summary (buttons) + row analysis ====== */
+const S={by:"Subject",sy:"All",gr:"All",tm:"All",sb:"All"};let SUMROWS=[];
+const DIM={
+  Subject:{l:"Subject",keys:()=>SUB,get:r=>r.Subject},
+  Grade:{l:"Grade",keys:()=>GR,get:r=>r.Grade},
+  Term:{l:"Term",keys:()=>["1","2","3"],get:r=>String(r.Quarter)},
+  SchoolYear:{l:"School year",keys:()=>SYS,get:r=>r.SchoolYear}
+};
+const tone=v=>v<66?"#fde2df":v<TARGET?"#fff3cd":"#d9f4dd";
+
+function rowNote(o,i,out,showT,lab){
+  const n=[];
+  n.push(["Antas",`${dsc(o.a)}. ${o.a>=TARGET?f1(o.a-TARGET)+" puntos sa itaas":f1(TARGET-o.a)+" puntos sa ibaba"} ng ${TARGET}% target.`]);
+  if(showT){
+    const v=o.t.map((x,q)=>[q+1,x]).filter(p=>p[1]!=null);
+    if(v.length>1){const a=v[0],b=v[v.length-1],df=b[1]-a[1];
+      n.push(["Takbo",df>0?`Tumaas ng ${f1(df)} mula T${a[0]} hanggang T${b[0]}.`:df<0?`Bumaba ng ${f1(-df)} mula T${a[0]} hanggang T${b[0]}.`:`Walang pagbabago mula T${a[0]} hanggang T${b[0]}.`]);
+      const lo=v.reduce((x,y)=>x[1]<=y[1]?x:y);
+      if(v.length>2) n.push(["Pinakamababa",`Term ${lo[0]} (${f1(lo[1])}).`]);
+    } else n.push(["Takbo","Isang term pa lang ang may data."]);
+  }
+  if((S.by==="Term"||S.by==="SchoolYear")&&i>0){
+    const p=out[i-1],df=o.a-p.a;
+    n.push(["Kumpara",`Sa ${lab(p.k)}: ${df>0?"tumaas ng "+f1(df):df<0?"bumaba ng "+f1(-df):"walang pagbabago"}.`]);
+  }
+  n.push(["Rekomendasyon",o.a<66?"Kailangan ng intervention. Item analysis, remedial at reteaching, at lingguhang monitoring.":o.a<TARGET?"Malapit na sa target. I-reteach ang least-mastered competencies; peer tutoring at differentiated tasks.":o.a<86?"Naabot ang target. Ipagpatuloy ang estratehiya at bigyan ng enrichment ang handa na.":"Napakahusay. Ibahagi ang magagandang practice at magbigay ng higher-order enrichment."]);
+  return n;
+}
+
+function renderSum(){
+  const box=$("#sumbox"); if(!box) return;
+  const chip=(k,v,l,cls="")=>`<button type="button" class="chip ${cls}${S[k]===v?" on":""}" data-k="${k}" data-v="${esc(v)}">${esc(l??v)}</button>`;
+  const rows=MP.filter(r=>(S.sy==="All"||r.SchoolYear===S.sy)&&(S.gr==="All"||r.Grade===S.gr)&&(S.tm==="All"||String(r.Quarter)===S.tm)&&(S.sb==="All"||r.Subject===S.sb));
+  const d=DIM[S.by],showT=S.by!=="Term";
+  const lab=k=>S.by==="Term"?"Term "+k:S.by==="SchoolYear"?"SY "+k:k;
+  const out=d.keys().map(k=>{
+    const rs=rows.filter(r=>d.get(r)===k); if(!rs.length) return null;
+    const t=[1,2,3].map(q=>{const x=rs.filter(r=>Number(r.Quarter)===q).map(r=>Number(r.MPS));return x.length?avg(x):null});
+    return {k,t,a:avg(rs.map(r=>Number(r.MPS))),n:rs.length};
+  }).filter(Boolean);
+
+  let h=`<div class="flabel">Tingnan ang MPS:</div><div class="chips">`+
+    [["Subject","Per subject"],["Grade","Per grade"],["Term","Per term"],["SchoolYear","Per school year"]].map(([v,l])=>chip("by",v,l,"by")).join("")+`</div>`+
+    `<div class="flabel">School year</div><div class="chips">${chip("sy","All","All")}${SYS.map(y=>chip("sy",y)).join("")}</div>`+
+    `<div class="flabel">Grade</div><div class="chips">${chip("gr","All","All")}${GR.map(y=>chip("gr",y)).join("")}</div>`+
+    `<div class="flabel">Term</div><div class="chips">${chip("tm","All","All terms")}${["1","2","3"].map(q=>chip("tm",q,"Term "+q)).join("")}</div>`+
+    `<div class="flabel">Subject</div><div class="chips">${chip("sb","All","All")}${SUB.map(y=>chip("sb",y)).join("")}</div>`+
+    `<div class="chips"><button type="button" class="btn alt" data-act="reset">Reset filters</button> <button type="button" class="btn" data-act="csv">Download CSV</button></div>`;
+
+  if(!out.length){ SUMROWS=[]; box.innerHTML=h+'<p class="empty">Walang MPS data para sa napiling filters.</p>'; return; }
+
+  const all=avg(rows.map(r=>Number(r.MPS))),hi=out.reduce((a,b)=>a.a>=b.a?a:b),lo=out.reduce((a,b)=>a.a<=b.a?a:b);
+  h+=`<div class="kpis"><div><small>Overall MPS</small><b>${f1(all)}</b> · ${dsc(all)}</div><div><small>Pinakamataas (${esc(d.l)})</small><b>${esc(lab(hi.k))}</b> · ${f1(hi.a)}</div><div><small>Pinakamababa (${esc(d.l)})</small><b>${esc(lab(lo.k))}</b> · ${f1(lo.a)}</div><div><small>Records</small><b>${rows.length}</b></div></div>`;
+
+  const notes=out.map((o,i)=>rowNote(o,i,out,showT,lab));
+  const cell=v=>v==null?"<td>–</td>":`<td style="background:${tone(v)}">${f1(v)}</td>`;
+  h+=`<div class="scroll"><table><thead><tr><th>${esc(d.l)}</th>${showT?"<th>T1</th><th>T2</th><th>T3</th>":""}<th>Average</th><th>Records</th><th>Analysis and interpretation</th></tr></thead><tbody>`+
+    out.map((o,i)=>`<tr><td><b>${esc(lab(o.k))}</b></td>${showT?o.t.map(cell).join(""):""}<td style="background:${tone(o.a)}"><b>${f1(o.a)}</b></td><td>${o.n}</td><td class="anl">${notes[i].map(p=>`<b>${p[0]}:</b> ${esc(p[1])}`).join("<br>")}</td></tr>`).join("")+
+    `</tbody></table></div><p style="font-size:.85rem;margin-top:8px"><span style="background:#fde2df;padding:2px 8px;border-radius:6px">Below 66</span> <span style="background:#fff3cd;padding:2px 8px;border-radius:6px">66 to ${TARGET-0.01}</span> <span style="background:#d9f4dd;padding:2px 8px;border-radius:6px">${TARGET} pataas (target met)</span></p>`;
+
+  SUMROWS=[[d.l,"Term 1","Term 2","Term 3","Average","Descriptor","Records","Analysis"]].concat(out.map((o,i)=>[lab(o.k),...o.t.map(v=>v==null?"":f1(v)),f1(o.a),dsc(o.a),o.n,notes[i].map(p=>p[0]+": "+p[1]).join(" ")]));
+  box.innerHTML=h;
+}
+
+$("#sumbox").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  if(b.dataset.act==="csv"){
+    if(!SUMROWS.length) return;
+    const csv=SUMROWS.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(",")).join("\n");
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+    a.download="MES-MPS-summary.csv"; a.click(); return;
+  }
+  if(b.dataset.act==="reset") Object.assign(S,{sy:"All",gr:"All",tm:"All",sb:"All"});
+  else if(b.dataset.k) S[b.dataset.k]=b.dataset.v;
+  renderSum();
+});
+
+/* ====== MPS per Subject per Grade Level: table, print, CSV ====== */
+const M={sy:"All",tm:"All"};let MXROWS=[];
+
+function mxData(){
+  const rows=MP.filter(r=>(M.sy==="All"||r.SchoolYear===M.sy)&&(M.tm==="All"||String(r.Quarter)===M.tm));
+  const ca=rs=>rs.length?avg(rs.map(r=>Number(r.MPS))):null;
+  const body=SUB.filter(s=>rows.some(r=>r.Subject===s)).map(s=>{
+    const rs=rows.filter(r=>r.Subject===s),g=GR.map(x=>ca(rs.filter(r=>r.Grade===x))),a=ca(rs);
+    const v=g.map((x,i)=>[GR[i],x]).filter(p=>p[1]!=null);
+    if(!v.length) return {s,g,a:a??0,note:"Walang data ng grade level."};
+    const hi=v.reduce((p,q)=>p[1]>=q[1]?p:q),lo=v.reduce((p,q)=>p[1]<=q[1]?p:q),below=v.filter(p=>p[1]<TARGET).length;
+    const note=dsc(a)+". "+(v.length>1?`Pinakamataas: ${hi[0]} (${f1(hi[1])}). Pinakamababa: ${lo[0]} (${f1(lo[1])}). `:`Isang grade level pa lang ang may data (${hi[0]}). `)+(below?`${below} sa ${v.length} grade level ang mas mababa sa ${TARGET}%.`:`Lahat ng grade level ay umabot sa ${TARGET}%.`);
+    return {s,g,a,note};
+  });
+  return {rows,body,foot:{g:GR.map(x=>ca(rows.filter(r=>r.Grade===x))),a:ca(rows)}};
+}
+const mxLabel=()=>(M.sy==="All"?"All school years":"SY "+M.sy)+" · "+(M.tm==="All"?"All terms":"Term "+M.tm);
+function mxTable(d){
+  const c=v=>v==null?"<td>–</td>":`<td style="background:${tone(v)}">${f1(v)}</td>`;
+  return `<table><thead><tr><th>Subject</th>${GR.map(g=>`<th>${esc(g)}</th>`).join("")}<th>Average</th><th>Analysis and interpretation</th></tr></thead><tbody>`+
+    d.body.map(r=>`<tr><td><b>${esc(r.s)}</b></td>${r.g.map(c).join("")}<td style="background:${tone(r.a)}"><b>${f1(r.a)}</b></td><td class="anl n">${esc(r.note)}</td></tr>`).join("")+
+    `<tr><td><b>All subjects</b></td>${d.foot.g.map(c).join("")}<td style="background:${tone(d.foot.a)}"><b>${f1(d.foot.a)}</b></td><td class="anl n">${esc(dsc(d.foot.a))}</td></tr></tbody></table>`;
+}
+function mxOverall(d){
+  const gv=d.foot.g.map((x,i)=>[GR[i],x]).filter(p=>p[1]!=null),sv=d.body.map(r=>[r.s,r.a]);
+  const glo=gv.reduce((p,q)=>p[1]<=q[1]?p:q),ghi=gv.reduce((p,q)=>p[1]>=q[1]?p:q),slo=sv.reduce((p,q)=>p[1]<=q[1]?p:q),shi=sv.reduce((p,q)=>p[1]>=q[1]?p:q);
+  return `Overall: pinakamataas na grade level ang ${ghi[0]} (${f1(ghi[1])}) at pinakamababa ang ${glo[0]} (${f1(glo[1])}). Pinakamataas na subject ang ${shi[0]} (${f1(shi[1])}) at pinakamababa ang ${slo[0]} (${f1(slo[1])}).`;
+}
+
+function renderMx(){
+  const box=$("#mxbox"); if(!box) return;
+  const chip=(k,v,l)=>`<button type="button" class="chip${M[k]===v?" on":""}" data-mk="${k}" data-v="${esc(v)}">${esc(l??v)}</button>`;
+  let h=`<div class="flabel">School year</div><div class="chips">${chip("sy","All","All")}${SYS.map(y=>chip("sy",y)).join("")}</div>`+
+    `<div class="flabel">Term</div><div class="chips">${chip("tm","All","All terms")}${["1","2","3"].map(q=>chip("tm",q,"Term "+q)).join("")}</div>`+
+    `<div class="chips"><button type="button" class="btn" data-act="print">Print</button> <button type="button" class="btn alt" data-act="csv">Download CSV</button></div>`;
+  const d=mxData();
+  if(!d.body.length){MXROWS=[];box.innerHTML=h+'<p class="empty">Walang MPS data para sa napiling filters.</p>';return;}
+  h+=`<p class="flabel">${esc(mxLabel())}</p><div class="scroll">${mxTable(d)}</div><p style="margin-top:10px;font-size:.9rem">${esc(mxOverall(d))}</p>`+
+    `<p style="font-size:.85rem;margin-top:8px"><span style="background:#fde2df;padding:2px 8px;border-radius:6px">Below 66</span> <span style="background:#fff3cd;padding:2px 8px;border-radius:6px">66 to ${TARGET-0.01}</span> <span style="background:#d9f4dd;padding:2px 8px;border-radius:6px">${TARGET} pataas (target met)</span></p>`;
+  MXROWS=[["Subject",...GR,"Average","Analysis"]].concat(d.body.map(r=>[r.s,...r.g.map(v=>v==null?"":f1(v)),f1(r.a),r.note]),[["All subjects",...d.foot.g.map(v=>v==null?"":f1(v)),f1(d.foot.a),dsc(d.foot.a)]]);
+  box.innerHTML=h;
+}
+
+function printMx(){
+  const d=mxData(); if(!d.body.length) return;
+  const w=window.open("","_blank");
+  if(!w){alert("Payagan ang pop-up ng browser para makapag-print.");return;}
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>MES MPS per Subject per Grade Level</title><style>
+@page{size:landscape;margin:12mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font:12px/1.4 Arial,sans-serif;color:#000}p,h1,h2{text-align:center;margin:2px 0}h1{font-size:20px}h2{font-size:15px;margin-top:8px}
+table{width:100%;border-collapse:collapse;margin-top:12px}th,td{border:1px solid #444;padding:4px 6px;text-align:center}
+th{background:#ddd}td:first-child,td.n{text-align:left}td.n{font-size:10.5px}
+.sig{display:flex;justify-content:space-around;margin-top:50px}.sig div{width:30%;text-align:center;border-top:1px solid #000;padding-top:4px}
+</style></head><body>
+<p>Department of Education</p><h1>Mahaba Elementary School</h1><p>Corcuera, Romblon · School ID 111315</p>
+<h2>Mean Percentage Score (MPS) per Subject per Grade Level</h2><p>${esc(mxLabel())}</p>
+${mxTable(d)}
+<p style="text-align:left;margin-top:8px">${esc(mxOverall(d))}</p>
+<p style="text-align:left;font-size:10px">Kulay: pula = below 66 · dilaw = 66 to ${TARGET-0.01} · berde = ${TARGET} pataas (target met)</p>
+<div class="sig"><div>Prepared by</div><div>Noted by: School Head</div></div>
+<p style="text-align:left;font-size:10px;margin-top:16px">Printed: ${new Date().toLocaleDateString("en-PH",{year:"numeric",month:"long",day:"numeric"})}</p>
+</body></html>`);
+  w.document.close(); w.focus(); setTimeout(()=>w.print(),400);
+}
+
+$("#mxbox").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  if(b.dataset.act==="print"){printMx();return;}
+  if(b.dataset.act==="csv"){
+    if(!MXROWS.length) return;
+    const csv=MXROWS.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(",")).join("\n");
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+    a.download="MES-MPS-subject-by-grade.csv"; a.click(); return;
+  }
+  if(b.dataset.mk){M[b.dataset.mk]=b.dataset.v;renderMx();}
 });
 </script>
 </body>
